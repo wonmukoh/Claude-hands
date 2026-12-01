@@ -1,6 +1,12 @@
 """Check a built bundle the way a teacher's PC would meet it.
 
     py packaging/smoke.py dist/claude-hands
+    py packaging/smoke.py --npm dist/wmxe-claude-hands-<판>.tgz
+
+With ``--npm`` the packed npm package is run the way ``npx -y @wmxe/claude-hands``
+runs it — npx installs it into its own cache (here a fresh one in the empty
+folder) and starts the launcher — and the same checks follow. No file in the
+installed package may be added or changed by running it.
 
 The bundle folder is copied into an empty folder and started there with PATH cut down
 to Windows' own folders, every PYTHON* variable removed, and APPDATA /
@@ -102,10 +108,29 @@ class Server:
         self.errors.close()
 
 
+def npx_command(home: Path, env: dict, tgz: Path) -> list:
+    """npx, run by node directly, set to install ``tgz`` into a cache in ``home``."""
+
+    node = shutil.which("node")
+    if not node:
+        raise SystemExit("--npm 점검에는 node 가 필요합니다.")
+    npx_cli = Path(node).parent / "node_modules" / "npm" / "bin" / "npx-cli.js"
+    env["PATH"] = str(Path(node).parent) + os.pathsep + env["PATH"]
+    env.update(npm_config_cache=str(home / "npm-cache"), npm_config_update_notifier="false",
+               npm_config_fund="false", npm_config_audit="false")
+    return [node, str(npx_cli), "--yes", "--package", str(tgz), "claude-hands"]
+
+
+def files_of(folder: Path) -> dict:
+    return {str(p.relative_to(folder)): (p.stat().st_size, p.stat().st_mtime_ns)
+            for p in folder.rglob("*") if p.is_file()}
+
+
 def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
-    bundle_src = Path(sys.argv[1]).resolve()
+    npm_mode = sys.argv[1] == "--npm"
+    source = Path(sys.argv[2 if npm_mode else 1]).resolve()
     results: list[tuple[bool, str]] = []
 
     def check(label, ok, detail=""):
@@ -114,13 +139,29 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="hands-smoke-") as tmp:
         home = Path(tmp)
-        bundle = home / bundle_src.name
-        shutil.copytree(bundle_src, bundle)
-        python = str(bundle / "python" / "python.exe")
         env = clean_env(home)
+        if npm_mode:
+            launcher = npx_command(home, env, source)
+            said = subprocess.run(launcher + ["--version"], capture_output=True, env=env, cwd=home, timeout=600)
+            check("npx 로 받기", said.returncode == 0 and said.stdout.decode().strip() == VERSION,
+                  said.stdout.decode("utf-8", "replace").strip() or said.stderr.decode("utf-8", "replace")[-300:])
+            found = list((home / "npm-cache" / "_npx").glob("*/node_modules/@wmxe/claude-hands"))
+            if not found:
+                print("npx 캐시에서 꾸러미를 찾지 못했습니다.")
+                return 1
+            bundle = found[0]
+            server_cmd, doctor_cmd, script_cmd = launcher, launcher + ["doctor"], launcher + ["python"]
+        else:
+            bundle = home / source.name
+            shutil.copytree(source, bundle)
+            python = str(bundle / "python" / "python.exe")
+            server_cmd = [python, "-m", "claude_hands.server"]
+            doctor_cmd = [python, "-m", "claude_hands.cli", "doctor"]
+            script_cmd = [python]
+        before = files_of(bundle)
 
         started = time.monotonic()
-        server = Server([python, "-m", "claude_hands.server"], env, home)
+        server = Server(server_cmd, env, home)
         try:
             init = server.send("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                               "clientInfo": {"name": "smoke", "version": "1"}})
@@ -160,7 +201,7 @@ def main() -> int:
         finally:
             server.close()
 
-        doctor = subprocess.run([python, "-m", "claude_hands.cli", "doctor"], capture_output=True, env=env,
+        doctor = subprocess.run(doctor_cmd, capture_output=True, env=env,
                                 cwd=home, timeout=120)
         out = doctor.stdout.decode("utf-8", "replace")
         check("doctor", doctor.returncode == 0 and "초기화 성공" in out)
@@ -169,7 +210,7 @@ def main() -> int:
         script = home / "uses_hands.py"
         script.write_text("import sys, claude_hands\nsys.stdout.reconfigure(encoding='utf-8')\n"
                           "print('hands', claude_hands.__version__, sys.argv[1])\n", encoding="utf-8")
-        ran = subprocess.run([python, str(script), "인자"], capture_output=True, env=env, cwd=home, timeout=120)
+        ran = subprocess.run(script_cmd + [str(script), "인자"], capture_output=True, env=env, cwd=home, timeout=120)
         said = ran.stdout.decode("utf-8", "replace").strip()
         check("claude_hands 를 쓰는 스크립트", ran.returncode == 0 and "인자" in said,
               said or ran.stderr.decode("utf-8", "replace")[-300:])
@@ -177,11 +218,13 @@ def main() -> int:
         written = [str(p.relative_to(home)) for p in home.rglob("*")
                    if p.is_file() and p.is_relative_to(home / "appdata")]
         check("APPDATA 에 아무것도 안 씀", not written, str(written[:5]))
-        added = sorted(str(p.relative_to(bundle)) for p in bundle.rglob("*")
-                       if p.is_file() and not (bundle_src / p.relative_to(bundle)).exists())
-        check("묶음 폴더에 새로 쓴 파일 없음", not added, str(added[:5]))
+        after = files_of(bundle)
+        added = sorted(set(after) - set(before))
+        changed = sorted(k for k in before if k in after and after[k] != before[k])
+        check("묶음 폴더에 새로 쓰거나 바꾼 파일 없음", not added and not changed,
+              str((added + changed)[:5]))
 
-    size = sum(f.stat().st_size for f in bundle_src.rglob("*") if f.is_file())
+    size = source.stat().st_size if npm_mode else sum(f.stat().st_size for f in source.rglob("*") if f.is_file())
     print(f"\n{sum(ok for ok, _ in results)}/{len(results)} 통과, 크기 {size / 2**20:.1f} MB")
     return 0 if all(ok for ok, _ in results) else 1
 

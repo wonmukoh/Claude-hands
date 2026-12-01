@@ -54,6 +54,24 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 - 처음 뜰 때 아무것도 쓰지 않습니다(UIA 래퍼·.pyc 를 미리 구움). 쓰기 금지 폴더에 풀어도 됩니다.
 - 굽는 PC 는 인터넷이 필요합니다(임베드 zip 과 휠). 같은 Python 판으로 다시 구우면 `build\` 에 받아 둔 임베드 zip 을 씁니다.
 
+### npm 꾸러미 `@wmxe/claude-hands` (2026-12-01)
+
+사용자가 npm 의존으로 돌아가기로 했습니다(「NPM 의존 다시 할거임」). 같은 묶음을 npm 꾸러미에 담습니다.
+npm 이름 `claude-hands` 는 남이 쓰고 있어 `@wmxe/` 범위 이름입니다.
+
+```
+node packaging/npm/build.mjs        → dist\wmxe-claude-hands-<판>.tgz (build.ps1 다음에)
+python packaging/smoke.py --npm dist\wmxe-claude-hands-<판>.tgz   (npx 로 받아 같은 점검)
+npm publish dist\wmxe-claude-hands-<판>.tgz                        (게시는 사용자: 로그인·OTP)
+```
+
+- 런처 `bin/claude-hands.cjs` 는 묶음의 python.exe 를 띄우기만 합니다. 인자 없거나 `--read-only` 면 서버,
+  `python …` 이면 묶음 Python(스킬의 스크립트용), 그 밖은 `claude_hands.cli`(`doctor` 등).
+- npm 은 tarball 의 모든 파일 시각을 옛 날짜 하나로 바꿉니다. 시각으로 확인하는 .pyc 는 첫 실행에
+  다시 구워져 꾸러미 폴더에 쓰이므로, `build.mjs` 가 `--invalidation-mode unchecked-hash` 로 다시 굽습니다.
+- `npx` 에 로컬 tgz 를 주면 실행할 때마다 다시 풀어 30초쯤 걸립니다(데스크톱 실측). 깔린 런처로는 1.1초.
+  레지스트리에서 받은 꾸러미를 npx 로 띄울 때의 시간은 게시 전이라 못 쟀습니다.
+
 **판을 바꾸면 버전을 올리세요** (`pyproject.toml` 과 `__init__.__version__`). zip 이름과
 `claude_hands.__version__` 이 그 번호를 씁니다. 묶음을 넘기는 일은 총괄 → MAGISTER 순서입니다
 (`00 프로젝트 세션\CLAUDE.md`). `doctor` 출력 형식이나 종료 코드를 바꿀 때도 알리세요 —
