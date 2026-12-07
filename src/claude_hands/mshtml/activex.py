@@ -270,8 +270,6 @@ HWP_CONTROL = Control(
         "SetPos": Method(WRITE, ("list", "para", "pos")),
         "SelectText": Method(WRITE, ("spara", "spos", "epara", "epos")),
         "SetTextFile": Method(WRITE, ("data", "format", "option"), check=_check_set_text_file),
-        "Insert": Method(WRITE, ("Path", "format", "arg"), path_in=0),
-        "InsertDocument": Method(WRITE, ("szFileName",), path_in=0),
         "InsertPicture": Method(
             WRITE,
             ("Path", "embedded", "sizeOption", "reverse", "watermark", "effect", "width", "height"),
@@ -326,6 +324,20 @@ HSATTACH_CONTROL = Control(
 )
 
 
+# Methods taken out after they did harm, kept here so the refusal says why
+# and what to use instead rather than "not allowed" alone.
+WITHDRAWN: dict[str, str] = {
+    "Insert": (
+        "Insert 는 뺐습니다. 2026. 12. 8. K-에듀파인 기안 창에서 부르자 WXSClient 가 죽었습니다"
+        "(RPC unavailable). 표는 InsertTable(rows, cols, cells), 글은 InsertText(text) 로 커서 자리에 넣으세요."
+    ),
+    "InsertDocument": (
+        "InsertDocument 는 뺐습니다. 2026. 12. 8. K-에듀파인 기안 창에서 부르자 WXSClient 가 죽었습니다"
+        "(RPC unavailable). 표는 InsertTable(rows, cols, cells), 글은 InsertText(text) 로 커서 자리에 넣으세요."
+    ),
+}
+
+
 CONTROLS: dict[str, Control] = {
     "bd9c32e4-3155-4691-8972-097d53b10052": HWP_CONTROL,
     "205d1f4f-db85-4393-ac6d-d3ff2434e37e": HSATTACH_CONTROL,
@@ -349,6 +361,8 @@ def lookup(control: Control, method: str) -> Method:
     spec = control.methods.get(method)
     if spec is not None:
         return spec
+    if control is HWP_CONTROL and method in WITHDRAWN:
+        raise ClaudeHandsError(WITHDRAWN[method])
     # Method names are case-sensitive to the control. A near miss is far more
     # likely a typo than a request for something else.
     for name, candidate in control.methods.items():

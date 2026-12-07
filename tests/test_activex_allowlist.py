@@ -263,3 +263,12 @@ def test_the_table_is_built_by_hactions_and_releases_a_selection_first():
 def test_what_the_body_must_hold_afterwards():
     assert lookup(HWP_CONTROL, "InsertTable").expect([2, 2, "번호\t\n1\t홍길동"]) == ["번호", "1", "홍길동"]
     assert lookup(HWP_CONTROL, "InsertText").expect(["가\n\n나"]) == ["가", "나"]
+
+
+@pytest.mark.parametrize("method", ["Insert", "InsertDocument"])
+def test_inserting_a_file_into_the_draft_is_withdrawn_with_the_reason(method):
+    # 2026-12-08: both killed WXSClient on a real 기안 page.
+    assert method not in HWP_CONTROL.methods
+    with pytest.raises(ClaudeHandsError, match="WXSClient") as refused:
+        lookup(HWP_CONTROL, method)
+    assert "InsertTable" in str(refused.value) and "InsertText" in str(refused.value)

@@ -901,7 +901,7 @@ MCP `list_windows` 를 재서 JSON 으로 보입니다. 고치기 전 넷 다 0�
 
 K-에듀파인 기안 본문(HwpODTCtrl)에 표가 필요했는데 있던 길은 다 막혀 있었습니다.
 `Run("TableCreate")` 는 표 만들기 대화상자를 띄우고 그 입력칸은 밖에서 값을 못 받습니다.
-`Insert`·`InsertDocument` 는 WXSClient 를 죽였고(에듀파인 세션 실측), `SetTextFile` 은 본문을 통째로 바꿉니다.
+`Insert`·`InsertDocument` 는 WXSClient 를 죽였고(에듀파인 세션 실측, 그래서 허용 목록에서 뺐습니다. 부르면 까닭과 대신 쓸 메서드를 답합니다), `SetTextFile` 은 본문을 통째로 바꿉니다.
 
 컨트롤 자신의 HAction 길은 대화상자 없이 됩니다. `CreateAction("TableCreate")` 의 매개변수 묶음에
 `Rows`·`Cols` 를 넣고 `Execute`, 칸 글은 `CreateAction("InsertText")` 의 `Text`, 칸 이동은
