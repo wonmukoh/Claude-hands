@@ -198,3 +198,68 @@ def test_set_text_file_formats_that_open_a_modal_or_crash_are_refused(fmt):
 @pytest.mark.parametrize("fmt", ["HWP", "HWPML2X", "hwpml2x"])
 def test_set_text_file_formats_without_a_dialog_still_work(fmt):
     check_call(lookup(HWP_CONTROL, "SetTextFile"), "SetTextFile", ["<x/>", fmt, "insertfile"])
+
+
+# --------------------------------------------------------------------------
+# Tables and text at the caret (2026-12-08)
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("action", ["TableRightCell", "TableLowerCell", "TableColBegin", "TableLeftCell"])
+def test_moving_between_table_cells_may_run(action):
+    check_call(lookup(HWP_CONTROL, "Run"), "Run", [action])
+
+
+@pytest.mark.parametrize("action", ["TableCreate", "TableDeleteRow", "TableMergeCell"])
+def test_table_actions_that_open_a_dialog_or_delete_stay_refused(action):
+    with pytest.raises(ClaudeHandsError, match="허용하지 않습니다"):
+        check_call(lookup(HWP_CONTROL, "Run"), "Run", [action])
+
+
+def test_a_table_takes_its_size_from_the_cells():
+    args = check_call(lookup(HWP_CONTROL, "InsertTable"), "InsertTable",
+                      [None, None, "번호\t성명\n1\t홍길동\n"])
+    assert args == [2, 2, "번호\t성명\n1\t홍길동"]
+
+
+def test_a_table_can_be_larger_than_its_cells():
+    args = check_call(lookup(HWP_CONTROL, "InsertTable"), "InsertTable", [5, 6, "번호\t내신구분"])
+    assert args == [5, 6, "번호\t내신구분"]
+
+
+def test_an_empty_table_needs_its_size():
+    assert check_call(lookup(HWP_CONTROL, "InsertTable"), "InsertTable", [3, 6]) == [3, 6, ""]
+    with pytest.raises(ClaudeHandsError, match="만들 수 없습니다"):
+        check_call(lookup(HWP_CONTROL, "InsertTable"), "InsertTable", [])
+
+
+@pytest.mark.parametrize("rows, cols", [(0, 3), (3, 0), (201, 3), (3, 31), (2.5, 3), (True, 3)])
+def test_a_table_size_out_of_range_is_refused(rows, cols):
+    with pytest.raises(ClaudeHandsError):
+        check_call(lookup(HWP_CONTROL, "InsertTable"), "InsertTable", [rows, cols, None])
+
+
+def test_cells_larger_than_the_table_are_refused():
+    with pytest.raises(ClaudeHandsError, match="보다 큽니다"):
+        check_call(lookup(HWP_CONTROL, "InsertTable"), "InsertTable", [1, 2, "가\t나\t다"])
+
+
+def test_insert_text_normalises_line_breaks_and_refuses_nothing():
+    args = check_call(lookup(HWP_CONTROL, "InsertText"), "InsertText", ["첫 줄\r\n둘째 줄"])
+    assert args == ["첫 줄\n둘째 줄"]
+    with pytest.raises(ClaudeHandsError, match="비어"):
+        check_call(lookup(HWP_CONTROL, "InsertText"), "InsertText", ["  "])
+
+
+def test_the_table_is_built_by_hactions_and_releases_a_selection_first():
+    spec = lookup(HWP_CONTROL, "InsertTable")
+    script = call_script("document.all[40]", "InsertTable", spec, [2, 3, "가\t나\t다"], "s")
+    assert "CreateAction(id)" in script and "'TableCreate'" in script and "'InsertText'" in script
+    assert script.index("c.Run('Cancel')") < script.index("act('TableCreate'")
+    assert "c.InsertTable(" not in script  # the control has no such method
+    assert "[2, 3, " + js_literal("가\t나\t다") + "]" in script
+
+
+def test_what_the_body_must_hold_afterwards():
+    assert lookup(HWP_CONTROL, "InsertTable").expect([2, 2, "번호\t\n1\t홍길동"]) == ["번호", "1", "홍길동"]
+    assert lookup(HWP_CONTROL, "InsertText").expect(["가\n\n나"]) == ["가", "나"]

@@ -1,0 +1,19 @@
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>claude-hands 한글 컨트롤 검증 대상</title>
+<hta:application id="app" border="thin" showintaskbar="yes" scroll="no" singleinstance="no" />
+</head>
+<body style="margin:0">
+<!--
+  The same 한글 web control K-에듀파인's 기안 page embeds (HwpODTCtrl, 32-bit),
+  in a 32-bit IE host (SysWOW64\mshta.exe) like WXSClient. Nothing here is a
+  real draft, so verification can write into it. Placed off screen so it does
+  not cover anything; closing the window ends the process.
+-->
+<object id="editor1" classid="clsid:BD9C32E4-3155-4691-8972-097D53B10052" width="900" height="650"></object>
+<script language="JScript">
+window.onload = function () { window.moveTo(-3000, 100); };
+</script>
+</body>
+</html>

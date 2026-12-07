@@ -1538,6 +1538,14 @@ def call_control(
     label = _target_label(node)
     strategy = f"{_engine(element)}:control.{method}"
 
+    def read_body() -> str:
+        reader = lookup(control, "GetTextFile")
+        text = _call(element, lambda: pattern.Call("GetTextFile", reader, ["UNICODE", ""], timeout),
+                     _timeout=timeout + 15)
+        return text if isinstance(text, str) else ""
+
+    before = read_body() if spec.expect is not None else ""
+
     started = time.time()
     # The worker must wait at least as long as the call may take, or it gives
     # up first and reports a save that is still going as failed.
@@ -1561,6 +1569,22 @@ def call_control(
     elif value is False and spec.kind != READ:
         result.ok = False
         result.detail = f"{control.label}가 False 를 돌려줬습니다 — 동작하지 않은 것으로 봅니다."
+    elif spec.expect is not None:
+        # The HAction steps answer 1 whether or not text landed where meant, so
+        # the body is read back: every piece must be there and the body must
+        # have grown. Text that was already in the document passes the first
+        # test, which is why the second one is there.
+        after = read_body()
+        missing = [piece for piece in spec.expect(checked) if piece.strip() not in after]
+        if missing or len(after) <= len(before):
+            result.ok = False
+            result.detail = (
+                "넣은 뒤 본문을 되읽었는데 "
+                + (f"없는 글이 있습니다: {missing[:5]!r}" if missing else "본문이 늘지 않았습니다")
+                + ". 커서가 본문 안에 있는지(MoveToField 등) 확인하고 GetTextFile 로 지금 상태를 보세요."
+            )
+        else:
+            result.detail = f"본문을 되읽어 확인했습니다 ({len(before):,} → {len(after):,}자)."
     elif method == "PutFieldText" and checked:
         # Writing into a 누름틀 that does not exist succeeds silently (lesson 24),
         # so the fields are read back.

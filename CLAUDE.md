@@ -897,6 +897,25 @@ MCP `list_windows` 를 재서 JSON 으로 보입니다. 고치기 전 넷 다 0�
 읽기·열거(0x41)만, 핸들은 프로세스에 하나 열고 닫지 않습니다. 실패는 `doctor` 의 「데스크톱」 줄과
 빈 `list_windows` 답에 이유로 나옵니다. kakao-pc 코드를 가져다 쓰지 않고 이 저장소에 따로 둡니다.
 
+### 43. 한글 컨트롤의 표는 HAction 으로 만듭니다 (2026-12-08, 0.2.7)
+
+K-에듀파인 기안 본문(HwpODTCtrl)에 표가 필요했는데 있던 길은 다 막혀 있었습니다.
+`Run("TableCreate")` 는 표 만들기 대화상자를 띄우고 그 입력칸은 밖에서 값을 못 받습니다.
+`Insert`·`InsertDocument` 는 WXSClient 를 죽였고(에듀파인 세션 실측), `SetTextFile` 은 본문을 통째로 바꿉니다.
+
+컨트롤 자신의 HAction 길은 대화상자 없이 됩니다. `CreateAction("TableCreate")` 의 매개변수 묶음에
+`Rows`·`Cols` 를 넣고 `Execute`, 칸 글은 `CreateAction("InsertText")` 의 `Text`, 칸 이동은
+`Run("TableRightCell")`·`TableLowerCell`·`TableColBegin`. 이것을 허용 목록의 가짜 메서드
+`InsertTable(rows, cols, cells)`·`InsertText(text)` 로 넣었습니다(`Method.body`, 페이지 안 JScript).
+일반 `CreateAction` 은 열지 않습니다. 두 메서드는 정해진 동작과 정해진 매개변수만 쓰고, 먼저
+`Run("Cancel")` 로 선택을 풀어 커서 자리에 더하기만 합니다. 되읽기는 앞뒤 `GetTextFile` 로 합니다.
+
+- 시험 대상: `examples\hwp_target\target.hta` 를 32비트 `SysWOW64\mshta.exe` 로 띄웁니다(컨트롤이 32비트뿐).
+  `examples\verify_hwp_table.py` 13/13. 진짜 WXSClient 안에서는 아직 안 쟀습니다.
+- 표는 커서 자리에 들어갑니다. 문단 가운데면 그 문단을 둘로 나눕니다(글은 지워지지 않음).
+- 표를 만든 뒤 커서는 마지막 칸에 있습니다.
+- `CreatePageImage(..., "png")` 는 `.png` 경로를 줘도 `.bmp` 를 만듭니다(같은 이름, 확장자만 다름).
+
 ## 지금까지 검증된 것
 
 Wine 위 Windows CPython 으로 실행 중인 Win32 프로그램(메모장·winecfg) 상대,

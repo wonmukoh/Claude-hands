@@ -715,7 +715,8 @@ async def call_control_method(
     """웹 화면에 박힌 ActiveX 컨트롤(한글 컨트롤·첨부 부품)의 메서드를 부릅니다.
 
     허용 목록만 됩니다 — 읽기(GetTextFile·GetFieldList·GetFieldText·GetPageText·
-    PageCount 등), 쓰기(PutFieldText·MoveToField·SetTextFile·Insert·AddFile 등),
+    PageCount 등), 쓰기(PutFieldText·MoveToField·SetTextFile·Insert·AddFile 등,
+    커서 자리에 더하기만 하는 InsertText(text)·InsertTable(rows, cols, cells)),
     저장(Save·SaveAs·CreatePageImage). 다른 파일 열기·인쇄·매크로·서버 전송은 없고,
     없는 이름을 부르면 허용 목록을 돌려줍니다. 컨트롤이 대화상자를 띄우면 timeout 뒤에
     알립니다. 경로는 절대 경로만, 있는 파일은 overwrite=True 일 때만 덮어씁니다.

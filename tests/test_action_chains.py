@@ -1710,3 +1710,31 @@ def test_multi_line_field_text_reads_back_as_written(rec):
 
     assert result.ok
     assert control.calls[0] == ("PutFieldText", ("본문", "1. 관련\r\n2. 내용"))
+
+
+def test_a_table_is_confirmed_by_reading_the_body_back(rec):
+    bodies = iter(["머리 문단\r\n", "머리 문단\r\n번호\r\n성명\r\n1\r\n홍길동\r\n"])
+    control = hwp(answers={"InsertTable": True})
+    control.answers = {"InsertTable": True}
+    original = control.Call
+
+    def call(name, spec, args, timeout=30.0):
+        if name == "GetTextFile":
+            control.calls.append((name, tuple(args)))
+            return next(bodies)
+        return original(name, spec, args, timeout)
+
+    control.Call = call
+    result = actions.call_control(control_session(control), "e1", "InsertTable",
+                                  [None, None, "번호\t성명\n1\t홍길동"])
+
+    assert result.ok and "되읽어 확인" in result.detail
+    assert [c[0] for c in control.calls] == ["GetTextFile", "InsertTable", "GetTextFile"]
+
+
+def test_a_table_whose_text_did_not_land_is_a_failure(rec):
+    control = hwp(answers={"InsertTable": True, "GetTextFile": "머리 문단\r\n"})
+
+    result = actions.call_control(control_session(control), "e1", "InsertTable", [None, None, "번호\t성명"])
+
+    assert not result.ok and "번호" in result.detail

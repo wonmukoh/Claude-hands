@@ -47,6 +47,12 @@ class Method:
     path_out: Optional[int] = None
     """Index of an argument naming a local file the control will write."""
     check: Optional[Callable[[list], None]] = None
+    body: Optional[str] = None
+    """Page-side JScript run instead of ``control.Name(...)``, for a step the
+    control only offers as several calls (an HAction: CreateAction, CreateSet,
+    GetDefault, SetItem, Execute). ``c`` is the control, ``a`` the arguments."""
+    expect: Optional[Callable[[list], list[str]]] = None
+    """Texts the document must hold afterwards, checked by reading it back."""
 
     def signature(self, name: str) -> str:
         return name if self.property else f"{name}({', '.join(self.params)})"
@@ -75,6 +81,10 @@ class Control:
 HWP_RUN_ACTIONS = {
     "Select", "SelectAll", "Cancel", "BreakPara", "BreakLine", "Delete",
     "DeleteBack", "DeleteWord", "DeleteLine", "Undo", "Redo",
+    # Moving between the cells of a table: caret only, like the Move… actions
+    # (measured 2026-12-08 in the HwpODTCtrl, no dialog).
+    "TableRightCell", "TableLeftCell", "TableUpperCell", "TableLowerCell",
+    "TableColBegin", "TableColEnd",
 }
 
 
@@ -82,6 +92,12 @@ def _check_run(args: list) -> None:
     action = str(args[0]) if args else ""
     if action.startswith("Move") or action in HWP_RUN_ACTIONS:
         return
+    if action == "TableCreate":
+        raise ClaudeHandsError(
+            "Run('TableCreate') 는 표 만들기 대화상자를 띄워 허용하지 않습니다. 표는 "
+            "InsertTable(rows, cols, cells) 로 만드세요. cells 는 줄을 \\n, 칸을 \\t 로 나눈 글이고 "
+            "표는 커서 자리에 들어갑니다."
+        )
     raise ClaudeHandsError(
         f"Run({action!r}) 은 허용하지 않습니다. 커서 이동(Move…)과 "
         + ", ".join(sorted(HWP_RUN_ACTIONS))
@@ -113,6 +129,112 @@ def _check_set_text_file(args: list) -> None:
             "PutFieldText(누름틀, 글) 를 쓰세요(\\n 줄바꿈을 자동으로 문단으로 바꿉니다). "
             "서식 있는 문서를 넣을 때만 'HWP' 또는 'HWPML2X' 를 쓰세요."
         )
+
+
+# --- Tables and plain text at the caret (2026-12-08) ------------------------
+#
+# K-에듀파인 기안 bodies need tables (인사자료 명단 등), and none of the plain
+# methods could make one: Run("TableCreate") opens the 표 만들기 dialog, whose
+# fields take no value from outside; Insert/InsertDocument killed WXSClient;
+# SetTextFile replaces the whole body. The control's own HAction route does it
+# without any dialog — CreateAction("TableCreate") with Rows/Cols in its
+# parameter set, then CreateAction("InsertText") per cell, moving with
+# TableRightCell / TableLowerCell. Measured in the HwpODTCtrl (32-bit,
+# 2026-12-08): a 3×6 table with Korean in every cell, read back by GetTextFile.
+#
+# Why these two are safe to allow when the generic CreateAction is not: they
+# are fixed actions with fixed parameter names, and both only add at the caret,
+# the way typing does. A selection is released first (Run("Cancel")), so
+# nothing the user selected is replaced. No file, network, print or macro is
+# reached, and Undo takes them back.
+
+HWP_TABLE_MAX_ROWS = 200
+HWP_TABLE_MAX_COLS = 30
+HWP_TEXT_MAX = 100_000
+
+_HWP_ACT = (
+    "function act(id, items) { var x = c.CreateAction(id), s = x.CreateSet(); x.GetDefault(s); "
+    "for (var k in items) { s.SetItem(k, items[k]); } return x.Execute(s); } "
+    "function put(t) { var ls = String(t).split('\\n'), ok = true; "
+    "for (var i = 0; i < ls.length; i++) { if (i) { c.Run('BreakPara'); } "
+    "if (ls[i]) { ok = !!act('InsertText', { Text: ls[i] }) && ok; } } return ok; } "
+    "c.Run('Cancel'); "
+)
+
+
+def _text_arg(value: Any, what: str) -> str:
+    if not isinstance(value, str):
+        raise ClaudeHandsError(f"{what} 은(는) 문자열이어야 합니다.")
+    if len(value) > HWP_TEXT_MAX:
+        raise ClaudeHandsError(f"{what} 가 너무 깁니다({len(value):,}자). {HWP_TEXT_MAX:,}자까지 됩니다.")
+    return value.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _check_insert_text(args: list) -> None:
+    if not args:
+        raise ClaudeHandsError("InsertText(text) 에는 넣을 글이 필요합니다.")
+    args[0] = _text_arg(args[0], "text")
+    if not args[0].strip():
+        raise ClaudeHandsError("InsertText 에 넣을 글이 비어 있습니다.")
+
+
+def _table_grid(cells: str) -> list[list[str]]:
+    rows = cells.split("\n")
+    while rows and rows[-1] == "":
+        rows.pop()
+    return [row.split("\t") for row in rows]
+
+
+def _check_insert_table(args: list) -> None:
+    while len(args) < 3:
+        args.append(None)
+    rows, cols, cells = args[0], args[1], args[2]
+    grid: list[list[str]] = []
+    if cells is not None:
+        grid = _table_grid(_text_arg(cells, "cells"))
+    for value, what in ((rows, "rows"), (cols, "cols")):
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))
+                                  or int(value) != value):
+            raise ClaudeHandsError(f"{what} 는 정수여야 합니다: {value!r}")
+    rows = int(rows) if rows is not None else len(grid)
+    cols = int(cols) if cols is not None else max((len(r) for r in grid), default=0)
+    if not 1 <= rows <= HWP_TABLE_MAX_ROWS or not 1 <= cols <= HWP_TABLE_MAX_COLS:
+        raise ClaudeHandsError(
+            f"표 크기 {rows}×{cols} 는 만들 수 없습니다. 줄 1~{HWP_TABLE_MAX_ROWS}, "
+            f"칸 1~{HWP_TABLE_MAX_COLS} 입니다. rows·cols 를 주거나 cells 에 글을 주세요."
+        )
+    if len(grid) > rows or any(len(r) > cols for r in grid):
+        raise ClaudeHandsError(
+            f"cells 가 표({rows}×{cols})보다 큽니다: {len(grid)}줄, 가장 긴 줄 "
+            f"{max((len(r) for r in grid), default=0)}칸. rows·cols 를 늘리거나 비워 두세요."
+        )
+    for row in grid:
+        for cell in row:
+            if "\n" in cell:  # pragma: no cover - split on \n above
+                raise ClaudeHandsError("칸 하나 안의 줄바꿈은 cells 로 넣을 수 없습니다.")
+    args[:] = [rows, cols, "\n".join("\t".join(r) for r in grid)]
+
+
+def _expect_text(args: list) -> list[str]:
+    return [line for line in str(args[0]).split("\n") if line.strip()]
+
+
+def _expect_table(args: list) -> list[str]:
+    return [cell for row in _table_grid(str(args[2])) for cell in row if cell.strip()]
+
+
+HWP_INSERT_TEXT = _HWP_ACT + "return put(a[0]);"
+
+HWP_INSERT_TABLE = _HWP_ACT + (
+    "var R = a[0], C = a[1], rows = a[2] ? String(a[2]).split('\\n') : []; "
+    "if (!act('TableCreate', { Rows: R, Cols: C, WidthType: 2, HeightType: 0 })) { return false; } "
+    "var ok = true; "
+    "for (var r = 0; r < R; r++) { var cs = r < rows.length ? rows[r].split('\\t') : []; "
+    "for (var k = 0; k < C; k++) { if (k < cs.length && cs[k]) { ok = put(cs[k]) && ok; } "
+    "if (k < C - 1) { c.Run('TableRightCell'); } } "
+    "if (r < R - 1) { c.Run('TableLowerCell'); c.Run('TableColBegin'); } } "
+    "return ok;"
+)
 
 
 HWP_CONTROL = Control(
@@ -160,6 +282,13 @@ HWP_CONTROL = Control(
         "SetCurFieldName": Method(WRITE, ("fieldname", "option", "direction", "memo")),
         "SetFieldViewOption": Method(WRITE, ("option",)),
         "Run": Method(WRITE, ("actid",), check=_check_run),
+        "InsertText": Method(
+            WRITE, ("text",), check=_check_insert_text, body=HWP_INSERT_TEXT, expect=_expect_text,
+        ),
+        "InsertTable": Method(
+            WRITE, ("rows", "cols", "cells"), check=_check_insert_table, body=HWP_INSERT_TABLE,
+            expect=_expect_table,
+        ),
         # save
         "Save": Method(SAVE, ("save_if_dirty",)),
         "SaveAs": Method(SAVE, ("Path", "format", "arg"), path_out=0),
@@ -319,7 +448,13 @@ def call_script(element_ref: str, name: str, spec: Method, args: list, slot: str
 
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):  # pragma: no cover - allowlist names
         raise ClaudeHandsError(f"메서드 이름이 올바르지 않습니다: {name!r}")
-    target = f"c.{name}" if spec.property else f"c.{name}({', '.join(js_literal(a) for a in args)})"
+    literals = ", ".join(js_literal(a) for a in args)
+    if spec.body is not None:
+        target = f"(function (c, a) {{ {spec.body} }})(c, [{literals}])"
+    elif spec.property:
+        target = f"c.{name}"
+    else:
+        target = f"c.{name}({literals})"
     return (
         "(function () { var c, r, t, s = ''; "
         f"try {{ c = {element_ref}; "
