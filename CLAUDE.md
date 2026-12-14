@@ -934,6 +934,22 @@ ERROR_ACCESS_DENIED(5). UIA 는 테두리 `window` 하나만 줍니다. 창 좌�
   스쿨마스터 폴더는 Authenticated Users 수정 권한이라 될 수도 있음, 안 재 봄), claude-hands 를 띄우는
   프로그램을 관리자 권한으로 실행합니다. 높은 권한 중계 프로세스는 같은 사용자의 다른 프로그램에도
   권한 상승 통로가 되므로 만들지 않았습니다.
+- Claude 를 관리자 권한으로 띄우면 단추 누르기·칸 읽기·창 그림이 됩니다(2026-12-14 실측). 사용자 결정은 「필요할 때만」입니다.
+  관리자 창 일을 받으면 권한부터 보고, 일반 권한이면 다시 띄워야 한다고 말합니다.
+
+### 45. 칸에 값이 들어가도 프로그램이 계산하지 않을 수 있습니다 (2026-12-14, 0.2.9)
+
+스쿨마스터 시수 칸(WinForms `TextBox`)은 `WM_SETTEXT` 로 넣은 숫자를 보여 주지만 옆 합계는 그대로입니다.
+숫자를 키로 쳐야 다시 계산합니다(창체 1-1 합계 43 → 44). 같은 칸은 숫자가 아닌 키를 다 버려서 `end` 로
+캐럿을 옮길 수 없었고, 그다음 숫자가 칸 맨 앞에 들어갔습니다(「1」 + 「0」 → 「01」).
+
+- `type_text(as_keys=True)`: 칸을 `WM_SETTEXT ""` 로 비우고(또는 그대로 두고) `EM_SETSEL` 로 캐럿을 끝에 둔 뒤
+  글자마다 `WM_KEYDOWN`·`WM_CHAR`·`WM_KEYUP` 을 **보냅니다**(SendMessageTimeout). 붙이면(Post) 대상의
+  `TranslateMessage` 가 WM_CHAR 를 하나 더 만들고, WinForms `ProcessCmdKey` 를 거쳐 Enter 가 기본 단추에 닿을 수
+  있습니다. 보내면 컨트롤 창 프로시저로 바로 가서 KeyDown·KeyPress·TextChanged·KeyUp 이 한 번씩 일어납니다.
+- 다 넣은 뒤 칸을 되읽어, 프로그램이 글자를 걸러 냈으면 실패로 알립니다.
+- 자기 창을 가진 Edit 계열(`Edit`, `WindowsForms10.EDIT…`, `RichEdit…`)에만 됩니다.
+- 계산된 합계 글자(`STATIC`)는 `WM_GETTEXT` 가 늦은 값을 줄 수 있습니다. 되돌린 뒤 그림은 421 인데 글자는 412 였습니다.
 
 ## 지금까지 검증된 것
 

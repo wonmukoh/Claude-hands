@@ -574,6 +574,7 @@ async def type_text(
     submit: bool = False,
     hwnd: int | None = None,
     allow_focus: bool = False,
+    as_keys: bool = False,
 ) -> str:
     """입력란(Office 문서면 슬라이드·문단·셀)에 글자를 넣고 되읽어 확인합니다.
 
@@ -587,6 +588,9 @@ async def type_text(
         submit: 넣은 뒤 Enter.
         allow_focus: 배경으로 넣을 방법이 없을 때 포커스를 가져와서라도 넣을지. 사용자의
             입력을 끊고 창이 앞으로 나오므로 기본은 끔.
+        as_keys: 한 자씩 키(누름·글자·뗌)로 넣음. 칸에 값은 들어가는데 프로그램이 합계를
+            다시 계산하지 않을 때 씁니다(스쿨마스터 시수 칸). 포커스는 가져오지 않습니다.
+            자기 창을 가진 입력란에만 됩니다.
     """
 
     try:
@@ -601,6 +605,7 @@ async def type_text(
             clear=clear,
             submit=submit,
             allow_focus=allow_focus,
+            as_keys=as_keys,
         )
     except ClaudeHandsError as exc:
         return _fail(exc)

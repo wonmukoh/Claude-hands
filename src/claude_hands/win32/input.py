@@ -339,6 +339,75 @@ def send_text_chars(hwnd: int, text: str, *, delay: float = 0.004) -> None:
             time.sleep(delay)
 
 
+def _send(hwnd: int, message: int, wparam: int, lparam: int, timeout_ms: int) -> int | None:
+    """SendMessageTimeout; the reply, or None when the window did not answer."""
+
+    import ctypes
+
+    from .defs import SMTO_ABORTIFHUNG, user32
+
+    result = ctypes.c_size_t(0)
+    if not user32.SendMessageTimeoutW(
+        hwnd, message, wparam, lparam, SMTO_ABORTIFHUNG, timeout_ms, ctypes.byref(result)
+    ):
+        return None
+    return int(result.value)
+
+
+def char_virtual_key(char: str) -> int:
+    """The virtual key that types ``char`` on this keyboard, or 0 (Korean, emoji)."""
+
+    import ctypes
+
+    from .defs import user32
+
+    if len(char) != 1 or ord(char) > 0xFFFF:
+        return 0
+    user32.VkKeyScanW.argtypes = [ctypes.c_wchar]
+    user32.VkKeyScanW.restype = ctypes.c_short
+    scan = user32.VkKeyScanW(char)
+    if scan == -1 or scan & 0xFF == 0xFF:
+        return 0
+    return scan & 0xFF
+
+
+def type_as_keys(hwnd: int, text: str, *, clear: bool, timeout_ms: int = 1500) -> None:
+    """Type into an edit control the way a keyboard would, without focus.
+
+    Some programs only recalculate on key events: 스쿨마스터 2027's 시수 boxes
+    take WM_SETTEXT and show the new number, but the totals beside them stay
+    put until a digit is typed (measured 2026-12-14). So every character goes
+    in as WM_KEYDOWN, WM_CHAR, WM_KEYUP.
+
+    The messages are *sent*, not posted. A posted WM_KEYDOWN goes through the
+    target's message loop, whose TranslateMessage makes a WM_CHAR of its own,
+    and through WinForms' ProcessCmdKey, where Enter can reach the form's
+    default button. A sent one goes straight to the control's window
+    procedure, so KeyDown, KeyPress, TextChanged and KeyUp fire once each.
+
+    The caret is placed with EM_SETSEL rather than an End key: the same boxes
+    swallow every key that is not a digit, so "end" left the caret at the
+    start and the next digit went in front.
+    """
+
+    require_windows()
+    from .defs import EM_SETSEL, WM_GETTEXTLENGTH
+
+    if clear and not set_window_text(hwnd, "", timeout_ms=timeout_ms):
+        raise ClaudeHandsError(f"hwnd={hwnd} 의 칸을 비우지 못했습니다.")
+    length = _send(hwnd, WM_GETTEXTLENGTH, 0, 0, timeout_ms)
+    if length is None or _send(hwnd, EM_SETSEL, length, length, timeout_ms) is None:
+        raise ClaudeHandsError(f"hwnd={hwnd} 의 커서 자리를 정하지 못했습니다.")
+    for char in text:
+        vk = char_virtual_key(char)
+        if vk:
+            _send(hwnd, WM_KEYDOWN, vk, 1, timeout_ms)
+        if _send(hwnd, WM_CHAR, ord(char), 1, timeout_ms) is None:
+            raise ClaudeHandsError(f"hwnd={hwnd} 에 글자 {char!r} 를 보내지 못했습니다.")
+        if vk:
+            _send(hwnd, WM_KEYUP, vk, 0xC0000001, timeout_ms)
+
+
 def set_window_text(hwnd: int, text: str, *, timeout_ms: int = 1500) -> bool:
     """Replace a control's text via WM_SETTEXT (classic Edit/Static controls)."""
 

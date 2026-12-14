@@ -33,6 +33,7 @@ from .win32.input import (
     send_keys,
     send_text_chars,
     set_window_text,
+    type_as_keys,
 )
 from .win32.controls import (
     button_check_state,
@@ -734,6 +735,44 @@ def _type_into_edit(hwnd: int, label: str, text: str, *, clear: bool, submit: bo
     )
 
 
+def _type_as_keys(hwnd: int, label: str, text: str, *, clear: bool, submit: bool) -> ActionResult:
+    from .win32.defs import GWL_STYLE, user32
+
+    style = user32.GetWindowLongW(hwnd, GWL_STYLE)
+    if style & ES_READONLY:
+        raise ReadOnlyFieldError(f"{label} 은(는) 읽기 전용 필드라 입력하지 않았습니다.")
+    before = control_text(hwnd)
+    expected = text if clear else before + text
+    type_as_keys(hwnd, text, clear=clear)
+    actual = control_text(hwnd)
+    # A program that filters keys (digits only, say) keeps some of them out.
+    # That is worth saying: the box now holds something nobody asked for.
+    if not style & ES_PASSWORD and actual != expected:
+        raise ActionFailedError(
+            f"{label} 에 키로 넣었지만 칸 값이 {actual!r} 입니다(넣으려던 값 {expected!r}). "
+            "프로그램이 일부 글자를 걸러 냈을 수 있습니다. 칸을 확인하고 필요하면 되돌리세요."
+        )
+    if submit:
+        send_keys(hwnd, "enter")
+    return ActionResult(
+        True, "type", "message:WM_KEYDOWN+WM_CHAR+WM_KEYUP", label,
+        detail=f"{len(text)}자 키로 입력, 칸 값 {actual!r}",
+        attempts=["message:WM_KEYDOWN+WM_CHAR+WM_KEYUP"],
+    )
+
+
+def _keys_edit_hwnd(node: NodeInfo) -> int:
+    """The edit window that ``as_keys`` can type into, or 0."""
+
+    if not node.hwnd or node.role not in {"edit", "document", "spinner", "searchbox"}:
+        return 0
+    cls = (node.class_name or "").lower()
+    # WinForms text boxes are WindowsForms10.EDIT.app.0.…, classic ones Edit.
+    if cls and "edit" not in cls:
+        return 0
+    return node.hwnd
+
+
 def type_text(
     session: WindowSession,
     ref: str,
@@ -742,6 +781,7 @@ def type_text(
     clear: bool = True,
     submit: bool = False,
     allow_focus: bool = False,
+    as_keys: bool = False,
 ) -> ActionResult:
     """Put text into an element.
 
@@ -774,6 +814,15 @@ def type_text(
             f"{label} 은(는) 자기 창이 없어 submit 의 Enter 가 창 전체로 갑니다 — 기본 버튼이 "
             "눌릴 수 있습니다. submit 없이 입력한 뒤, 누를 버튼을 click_element 로 누르세요."
         )
+
+    if as_keys:
+        keys_edit = _keys_edit_hwnd(node)
+        if not keys_edit:
+            raise ActionFailedError(
+                f"{label} 은(는) 자기 창을 가진 입력란이 아니라 키로 넣을 수 없습니다 "
+                f"(역할={node.role}, 엔진={engine}). as_keys 없이 부르세요."
+            )
+        return _type_as_keys(keys_edit, label, text, clear=clear, submit=submit)
 
     native_edit = _win32_edit(element, node)
     if native_edit:
