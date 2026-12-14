@@ -916,6 +916,25 @@ K-에듀파인 기안 본문(HwpODTCtrl)에 표가 필요했는데 있던 길은
 - 표를 만든 뒤 커서는 마지막 칸에 있습니다.
 - `CreatePageImage(..., "png")` 는 `.png` 경로를 줘도 `.bmp` 를 만듭니다(같은 이름, 확장자만 다름).
 
+### 44. 관리자 권한으로 뜬 창은 읽기만 됩니다 (2026-12-14, 0.2.8)
+
+스쿨마스터 2027 은 `schoolmaster.exe` 매니페스트가 `requireAdministrator` 라 늘 High 무결성으로 뜨고,
+그 아래 화면(`gsisumain.dll` 등, 이름만 .dll 인 실행 파일)도 그대로 물려받습니다. claude-hands 는
+Medium 이라 UIPI 가 막습니다. 편제 창에서 잰 것: `WM_GETTEXT`·`WM_GETTEXTLENGTH`·`WM_NULL` 만
+통과하고 `BM_GETSTATE`·`WM_SETTEXT`·`WM_NCHITTEST`·`WM_GETFONT`·`WM_GETDLGCODE`·`PrintWindow` 는
+ERROR_ACCESS_DENIED(5). UIA 는 테두리 `window` 하나만 줍니다. 창 좌표 마우스 메시지도 같은 이유로 막히므로
+이 쪽에서 우회할 길은 없습니다.
+
+- `win32/integrity.py` 가 대상 프로세스의 무결성을 토큰에서 읽습니다(`PROCESS_QUERY_LIMITED_INFORMATION`
+  으로 열림). 대상이 더 높으면: 연결할 때 「주의」, `auto` 는 바로 win32 엔진(글자는 다 읽힘), 누르기·입력·키·
+  스크롤·상태·메뉴·닫기는 보내기 전에 까닭을 대고 거절, 창 그림 실패에 까닭을 붙입니다.
+  전에는 click 이 「전달함」이라 답했지만 Windows 가 버린 것이었습니다.
+- 무결성을 못 읽으면 막힌 것으로 치지 않습니다. claude-hands 가 관리자 권한으로 뜨면 막히지 않습니다.
+- 푸는 길은 둘(사용자 결정): 그 프로그램을 일반 권한으로 띄우거나(`__COMPAT_LAYER=RunAsInvoker`,
+  스쿨마스터 폴더는 Authenticated Users 수정 권한이라 될 수도 있음, 안 재 봄), claude-hands 를 띄우는
+  프로그램을 관리자 권한으로 실행합니다. 높은 권한 중계 프로세스는 같은 사용자의 다른 프로그램에도
+  권한 상승 통로가 되므로 만들지 않았습니다.
+
 ## 지금까지 검증된 것
 
 Wine 위 Windows CPython 으로 실행 중인 Win32 프로그램(메모장·winecfg) 상대,

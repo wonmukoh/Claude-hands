@@ -316,6 +316,13 @@ async def attach_window(
         f"연결됨: {info.describe()}",
         f"창 크기 {info.rect.width}x{info.rect.height} @ {info.rect.left},{info.rect.top}",
     ]
+    if await _run(session.uipi_blocked):
+        # Said before the first snapshot: the tree still comes back (text
+        # passes), so without this the caller learns it only when a click
+        # does nothing.
+        from .win32.integrity import explain
+
+        lines.append("주의: " + explain(info.process))
     # Which engine ends up serving this window decides what the caller can even
     # ask for — office sees document content but no ribbon, uia the reverse —
     # and `auto` does not settle it until the first snapshot. Say so here rather
@@ -475,6 +482,7 @@ async def screenshot_window(
         max_side: 그림의 긴 변 최대 픽셀.
     """
 
+    session = None
     try:
         session = _session(hwnd)
         capture = await _run(
@@ -497,6 +505,10 @@ async def screenshot_window(
         png = await _run(capture.to_png, max_side=max_side)
         web = await _run(_has_web_area, session.hwnd)
     except ClaudeHandsError as exc:
+        if session is not None and await _run(session.uipi_blocked):
+            from .win32.integrity import explain
+
+            return _fail(f"{exc} {explain(session.info.process)}")
         return _fail(exc)
     image = Image(data=png, format="png")
     if notes and not web:
@@ -544,6 +556,7 @@ async def click_element(
     try:
         _guard_write()
         session = _session(hwnd)
+        await _run(session.require_reachable)
         mods = tuple(m.strip().lower() for m in modifiers.split(",") if m.strip())
         result = await _run(
             _actions.click, session, ref, button=button, double=double, modifiers=mods
@@ -579,6 +592,7 @@ async def type_text(
     try:
         _guard_write()
         session = _session(hwnd)
+        await _run(session.require_reachable)
         result = await _run(
             _actions.type_text,
             session,
@@ -614,6 +628,7 @@ async def press_keys(
     try:
         _guard_write()
         session = _session(hwnd)
+        await _run(session.require_reachable)
         result = await _run(_actions.press_keys, session, keys, ref=ref, repeat=repeat)
     except ClaudeHandsError as exc:
         return _fail(exc)
@@ -640,6 +655,7 @@ async def scroll(
     try:
         _guard_write()
         session = _session(hwnd)
+        await _run(session.require_reachable)
         result = await _run(
             _actions.scroll,
             session,
@@ -673,6 +689,7 @@ async def set_element_state(
     try:
         _guard_write()
         session = _session(hwnd)
+        await _run(session.require_reachable)
         action = action.strip().lower()
         if action == "select":
             result = await _run(_actions.select, session, ref)
@@ -772,6 +789,7 @@ async def menu_select(path: str, hwnd: int | None = None) -> str:
     try:
         _guard_write()
         session = _session(hwnd)
+        await _run(session.require_reachable)
         result = await _run(_actions.menu_select, session, path)
     except ClaudeHandsError as exc:
         return _fail(exc)
@@ -844,6 +862,7 @@ async def control_window(
         elif action == "move":
             await _run(move_window, target, x, y, width, height)
         elif action == "close":
+            await _run(session.require_reachable)  # WM_CLOSE is dropped too
             await _run(close_window, target)
             return f"hwnd={target} 에 닫기 요청을 보냈습니다."
         elif action != "info":

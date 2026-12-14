@@ -72,12 +72,31 @@ class WindowSession:
     # identity -> ref, kept for the life of the session so a ref issued in one
     # snapshot still means the same element in the next one.
     ref_identities: dict[tuple, str] = field(default_factory=dict)
+    _uipi: Optional[tuple[int, bool]] = field(default=None, repr=False)
     _lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
 
     # -- lifecycle --------------------------------------------------------
     def refresh_info(self) -> WindowInfo:
         self.info = describe_window(self.hwnd)
         return self.info
+
+    def uipi_blocked(self) -> bool:
+        """True when the window's process runs above us (see win32/integrity.py)."""
+
+        from .win32.integrity import blocked
+
+        pid = self.info.pid
+        if self._uipi is None or self._uipi[0] != pid:
+            self._uipi = (pid, blocked(pid))
+        return self._uipi[1]
+
+    def require_reachable(self) -> None:
+        """Refuse an action Windows would drop, instead of reporting it sent."""
+
+        if self.uipi_blocked():
+            from .win32.integrity import UipiBlockedError, explain
+
+            raise UipiBlockedError(explain(self.info.process))
 
     def ensure_alive(self) -> None:
         if not is_window(self.hwnd):
@@ -173,6 +192,19 @@ class WindowSession:
             except ClaudeHandsError as exc:
                 self.engine_note = f"웹 문서를 읽을 수 없어 UI 트리로 전환했습니다: {exc}"
 
+        # A window above our rights shows UIA only its frame — measured on
+        # 스쿨마스터 2027: one `window` node and nothing inside — while window
+        # messages still read every label. So the message engine is the only
+        # one with something to say.
+        if self.engine == "auto" and self.uipi_blocked():
+            from .win32.integrity import explain
+
+            self.engine_note = explain(self.info.process)
+            self.active_engine = "win32"
+            return build_win32_tree(
+                self.hwnd, max_depth=options.max_depth, max_nodes=options.max_nodes
+            )
+
         from .uia.core import UiaUnavailableError, build_tree, element_from_hwnd
 
         try:
@@ -188,7 +220,15 @@ class WindowSession:
         except UiaUnavailableError:
             if self.engine != "auto":
                 raise
-            self.engine_note = "UI Automation 을 쓸 수 없어 창 메시지 엔진으로 전환했습니다."
+            if self.uipi_blocked():
+                from .win32.integrity import explain
+
+                self.engine_note = (
+                    "UI Automation 을 쓸 수 없어 창 메시지 엔진으로 전환했습니다. "
+                    + explain(self.info.process)
+                )
+            else:
+                self.engine_note = "UI Automation 을 쓸 수 없어 창 메시지 엔진으로 전환했습니다."
             self.active_engine = "win32"
             return build_win32_tree(
                 self.hwnd, max_depth=options.max_depth, max_nodes=options.max_nodes
