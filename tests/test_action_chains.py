@@ -1738,3 +1738,37 @@ def test_a_table_whose_text_did_not_land_is_a_failure(rec):
     result = actions.call_control(control_session(control), "e1", "InsertTable", [None, None, "번호\t성명"])
 
     assert not result.ok and "번호" in result.detail
+
+
+def format_items(bodies, answer="done|3|2|"):
+    control = hwp(answers={"FormatItems": answer})
+    original, texts = control.Call, iter(bodies)
+
+    def call(name, spec, args, timeout=30.0):
+        if name == "GetTextFile":
+            control.calls.append((name, tuple(args)))
+            return next(texts)
+        return original(name, spec, args, timeout)
+
+    control.Call = call
+    return control, actions.call_control(control_session(control), "e1", "FormatItems", ["본문"])
+
+
+def test_item_format_is_confirmed_by_the_text_staying_the_same(rec):
+    control, result = format_items(["1. 가\r\n", "1. 가\r\n"])
+
+    assert result.ok and "번호 항목 2개" in result.detail and "그대로" in result.detail
+    assert [c[0] for c in control.calls] == ["GetTextFile", "FormatItems", "GetTextFile"]
+
+
+@pytest.mark.parametrize("bodies", [("1. 가\r\n", "1. \r\n"), ("", "")])
+def test_item_format_that_cannot_show_the_text_unchanged_is_a_failure(rec, bodies):
+    _, result = format_items(bodies)
+
+    assert not result.ok and "Undo" in result.detail
+
+
+def test_item_format_says_which_paragraph_did_not_take(rec):
+    _, result = format_items(["1. 가\r\n", "1. 가\r\n"], answer="done|3|2|2")
+
+    assert not result.ok and "2번째" in result.detail

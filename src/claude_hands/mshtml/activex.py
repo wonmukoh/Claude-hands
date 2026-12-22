@@ -53,6 +53,10 @@ class Method:
     GetDefault, SetItem, Execute). ``c`` is the control, ``a`` the arguments."""
     expect: Optional[Callable[[list], list[str]]] = None
     """Texts the document must hold afterwards, checked by reading it back."""
+    confirm: Optional[Callable[[Any], tuple[bool, str]]] = None
+    """For a step that changes how the document looks but not what it says:
+    reads the body's own report (its return value) and says whether it worked.
+    The caller checks separately that the text is the same before and after."""
 
     def signature(self, name: str) -> str:
         return name if self.property else f"{name}({', '.join(self.params)})"
@@ -97,6 +101,12 @@ def _check_run(args: list) -> None:
             "Run('TableCreate') 는 표 만들기 대화상자를 띄워 허용하지 않습니다. 표는 "
             "InsertTable(rows, cols, cells) 로 만드세요. cells 는 줄을 \\n, 칸을 \\t 로 나눈 글이고 "
             "표는 커서 자리에 들어갑니다."
+        )
+    if action.startswith(("ParagraphShape", "ParaShape")):
+        raise ClaudeHandsError(
+            f"Run({action!r}) 은 허용하지 않습니다. 줄을 어절 단위로 넘기고 번호 항목의 둘째 줄을 "
+            "들여 쓰려면 FormatItems(field) 를 쓰세요. 누름틀 이름을 주면 그 안의 모든 문단, "
+            "비우면 커서가 있는 문단만 바꿉니다."
         )
     raise ClaudeHandsError(
         f"Run({action!r}) 은 허용하지 않습니다. 커서 이동(Move…)과 "
@@ -237,6 +247,103 @@ HWP_INSERT_TABLE = _HWP_ACT + (
 )
 
 
+# --- Paragraph shape of numbered items (2026-12-22) -------------------------
+#
+# 공문 wraps by 어절 and lines the wrapped lines of 「1. …」「  가. …」 up with
+# the first letter of the item. Measured in the HwpODTCtrl:
+#
+# * CreateAction("ParagraphShape"), set ParaShape, takes BreakNonLatinWord —
+#   0 keeps 어절 whole, 1 (the control's default) splits them. It reads the
+#   other way round, so it is written down here once.
+# * Run("ParagraphShapeIndentAtCaret") hangs the paragraph at the caret and
+#   opens nothing. It measures the laid-out line, so it is right for any font
+#   and for the spaces 양쪽 맞춤 stretches; a width counted from the letters is
+#   not. The break unit has to be set first: it changes that stretching.
+# * Character positions are not text offsets — a 누름틀 start takes 8 — so the
+#   caret position is confirmed by reading back the text selected up to it.
+# * With EditMode 0 (읽기 전용) the first call still lands and the second does
+#   not, so that document is refused before anything is touched.
+#
+# Only these two properties of existing paragraphs change. Nothing is typed or
+# deleted, and the selection made for reading is released again.
+
+HWP_ITEM_MAX_PARAGRAPHS = 300
+
+_WS = r"[ \t\u00a0\u3000]"
+_GANADA = "\\uac00\\ub098\\ub2e4\\ub77c\\ub9c8\\ubc14\\uc0ac\\uc544\\uc790\\ucc28\\uce74\\ud0c0\\ud30c\\ud558"
+
+# 「1.」「가.」「1)」「가)」「(1)」「(가)」「①」, optionally after 「붙임」. A date such
+# as 「12. 1.(화)」 is not an item. One source for JScript and for the tests.
+HWP_ITEM_PREFIX = (
+    "^" + _WS + "*(?:\\ubd99" + _WS + "*\\uc784" + _WS + "+)?"
+    r"(?:\d{1,2}\.(?!" + _WS + r"*\d{1,2}\.)|[" + _GANADA + r"]\."
+    r"|\d{1,2}\)|[" + _GANADA + r"]\)|\(\d{1,2}\)|\([" + _GANADA + r"]\)|[\u2460-\u2473])"
+    + _WS + "+(?=[^ \\t\\u00a0\\u3000\\r\\n])"
+)
+
+HWP_FORMAT_ITEMS = (
+    "var item = /" + HWP_ITEM_PREFIX + "/, max = " + str(HWP_ITEM_MAX_PARAGRAPHS) + "; "
+    "function at() { var p = c.GetPosBySet(); return [p.Item('List'), p.Item('Para'), p.Item('Pos')]; } "
+    "function picked() { var t = String(c.GetTextFile('UNICODE', 'saveblock') || ''); c.Run('Cancel'); "
+    "return t.replace(/^\\ufeff/, ''); } "
+    "function shape(set) { var x = c.CreateAction('ParagraphShape'), s = x.CreateSet(); x.GetDefault(s); "
+    "if (set) { s.SetItem('BreakNonLatinWord', 0); x.Execute(s); return null; } "
+    "return [s.Item('BreakNonLatinWord'), s.Item('Indentation')]; } "
+    "if (c.EditMode === 0) { return 'readonly'; } "
+    "c.Run('Cancel'); var home = at(), from = home, to = home, base = 0; "
+    "if (a[0] !== null) { if (!c.FieldExist(a[0])) { return 'nofield'; } "
+    "c.MoveToField(a[0], true, true, false); from = at(); base = from[2]; "
+    "c.MoveToField(a[0], true, false, false); to = at(); } "
+    "var list = from[0], n = 0, items = 0, bad = []; "
+    "try { if (to[0] !== list || to[1] < from[1]) { return 'range'; } "
+    "if (to[1] - from[1] >= max) { return 'toomany'; } "
+    "c.SetPos(list, from[1], base); "
+    "for (var p = from[1]; p <= to[1]; p++) { var b = p === from[1] ? base : 0, ok = true; "
+    "c.SetPos(list, p, b); shape(true); "
+    "c.Run('MoveSelParaEnd'); var m = item.exec(picked()); "
+    "if (m) { items++; var want = m[0], o = b + want.length, end = o + 64, hit = false; "
+    "for (; o <= end && !hit; o++) { c.SetPos(list, p, b); c.SelectText(p, b, p, o); "
+    "if (picked() === want) { hit = true; c.SetPos(list, p, o); c.Run('ParagraphShapeIndentAtCaret'); } } "
+    "ok = hit; } "
+    "c.SetPos(list, p, b); var now = shape(false); "
+    "if (at()[1] !== p || now[0] !== 0 || (m && !(now[1] < 0))) { ok = false; } "
+    "n++; if (!ok) { bad.push(p - from[1] + 1); } } "
+    "return 'done|' + n + '|' + items + '|' + bad.join(','); } "
+    "finally { c.Run('Cancel'); c.SetPos(home[0], home[1], home[2]); }"
+)
+
+_FORMAT_ITEMS_REFUSED = {
+    "readonly": "문서가 읽기 전용이라 문단 모양을 바꾸지 않았습니다.",
+    "nofield": "그 이름의 누름틀이 없습니다. GetFieldList 로 이름을 확인하세요.",
+    "range": "누름틀의 시작과 끝이 같은 글 영역에 있지 않아 바꾸지 않았습니다.",
+    "toomany": f"문단이 {HWP_ITEM_MAX_PARAGRAPHS}개를 넘어 바꾸지 않았습니다.",
+}
+
+
+def _check_format_items(args: list) -> None:
+    while len(args) < 1:
+        args.append(None)
+    if args[0] is None:
+        return
+    if not isinstance(args[0], str) or not args[0].strip() or "\x02" in args[0]:
+        raise ClaudeHandsError(
+            "FormatItems(field) 의 field 는 누름틀 이름 하나입니다. 커서가 있는 문단만 바꾸려면 비우세요."
+        )
+
+
+def _confirm_format_items(value: Any) -> tuple[bool, str]:
+    parts = str(value).split("|")
+    if parts[0] != "done" or len(parts) != 4:
+        return False, _FORMAT_ITEMS_REFUSED.get(parts[0], f"컨트롤의 답을 알 수 없습니다: {value!r}")
+    _, paragraphs, items, bad = parts
+    if bad:
+        return False, (
+            f"문단 {paragraphs}개 가운데 {bad}번째가 되읽었을 때 바뀌어 있지 않습니다. "
+            "그 문단은 직접 맞추세요."
+        )
+    return True, f"문단 {paragraphs}개를 어절 단위 줄 나눔으로, 그중 번호 항목 {items}개를 내어쓰기로 맞췄습니다."
+
+
 HWP_CONTROL = Control(
     label="한글 컨트롤",
     methods={
@@ -286,6 +393,10 @@ HWP_CONTROL = Control(
         "InsertTable": Method(
             WRITE, ("rows", "cols", "cells"), check=_check_insert_table, body=HWP_INSERT_TABLE,
             expect=_expect_table,
+        ),
+        "FormatItems": Method(
+            WRITE, ("field",), check=_check_format_items, body=HWP_FORMAT_ITEMS,
+            confirm=_confirm_format_items,
         ),
         # save
         "Save": Method(SAVE, ("save_if_dirty",)),

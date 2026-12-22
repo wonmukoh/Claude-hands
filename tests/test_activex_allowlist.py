@@ -6,12 +6,15 @@ before the page sees a call, so a refusal here is a refusal on Windows too.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from claude_hands.mshtml.activex import (
     CONTROLS,
     HSATTACH_CONTROL,
     HWP_CONTROL,
+    HWP_ITEM_PREFIX,
     READ,
     ControlCallError,
     call_script,
@@ -272,3 +275,67 @@ def test_inserting_a_file_into_the_draft_is_withdrawn_with_the_reason(method):
     with pytest.raises(ClaudeHandsError, match="WXSClient") as refused:
         lookup(HWP_CONTROL, method)
     assert "InsertTable" in str(refused.value) and "InsertText" in str(refused.value)
+
+
+# --------------------------------------------------------------------------
+# 어절 wrapping and hanging indents for numbered items (2026-12-22)
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "line, prefix",
+    [("1. 관련: 가나초", "1. "), ("  가. 대상", "  가. "), ("    1) 조회", "    1) "), ("가) 나", "가) "),
+     ("(1) 다", "(1) "), ("(가) 라", "(가) "), ("① 마", "① "), ("12. 바", "12. "),
+     ("붙임  1. 계획서 1부.", "붙임  1. "), ("1. 2026. 12. 1.부터", "1. "), ("1.\u3000사", "1.\u3000")],
+)
+def test_the_hanging_indent_starts_at_the_items_first_letter(line, prefix):
+    # The same source runs in the page as a JScript literal.
+    assert re.match(HWP_ITEM_PREFIX, line).group(0) == prefix
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["", "   ", "번호 없는 문단", "2026. 12. 1.(화) 시행", "12. 1.(화) 시행", "1.5배", "1.", "1. ", "간. 나", "- 항목",
+     "붙임  계획서 1부."],
+)
+def test_what_is_not_a_numbered_item_gets_no_indent(line):
+    assert re.match(HWP_ITEM_PREFIX, line) is None
+
+
+def test_format_items_uses_two_fixed_steps_and_never_types_or_deletes():
+    spec = lookup(HWP_CONTROL, "FormatItems")
+    script = call_script("document.all[40]", "FormatItems", spec, check_call(spec, "FormatItems", ["본문"]), "s")
+    assert script.isascii() and "c.FormatItems(" not in script
+    assert set(re.findall(r"CreateAction\('(\w+)'\)", script)) == {"ParagraphShape"}
+    assert set(re.findall(r"SetItem\('(\w+)', (\w+)\)", script)) == {("BreakNonLatinWord", "0")}
+    assert set(re.findall(r"c\.Run\('(\w+)'\)", script)) == {
+        "Cancel", "MoveSelParaEnd", "ParagraphShapeIndentAtCaret"}
+    # The break unit changes how far 양쪽 맞춤 stretches the line, so it is first.
+    assert script.index("shape(true)") < script.index("ParagraphShapeIndentAtCaret")
+    # A read-only document is left before anything is touched.
+    assert script.index("'readonly'") < script.index("MoveToField")
+
+
+def test_format_items_takes_one_field_or_the_caret():
+    spec = lookup(HWP_CONTROL, "FormatItems")
+    assert check_call(spec, "FormatItems", []) == [None]
+    assert check_call(spec, "FormatItems", ["본문"]) == ["본문"]
+    for bad in ("", "  ", 3, True, "본문\x02제목"):
+        with pytest.raises(ClaudeHandsError, match="누름틀 이름 하나"):
+            check_call(spec, "FormatItems", [bad])
+
+
+@pytest.mark.parametrize("action", ["ParagraphShape", "ParagraphShapeIndentAtCaret", "ParagraphShapeAlignCenter"])
+def test_paragraph_shape_through_run_points_at_format_items(action):
+    with pytest.raises(ClaudeHandsError, match="FormatItems"):
+        check_call(lookup(HWP_CONTROL, "Run"), "Run", [action])
+
+
+@pytest.mark.parametrize(
+    "answer, ok, says",
+    [("done|7|5|", True, "번호 항목 5개"), ("done|7|5|3,4", False, "3,4번째"), ("readonly", False, "읽기 전용"),
+     ("nofield", False, "누름틀이 없습니다"), ("toomany", False, "넘어"), (None, False, "알 수 없습니다")],
+)
+def test_format_items_reports_what_read_back(answer, ok, says):
+    worked, detail = lookup(HWP_CONTROL, "FormatItems").confirm(answer)
+    assert worked is ok and says in detail

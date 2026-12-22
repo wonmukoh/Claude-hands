@@ -1593,7 +1593,7 @@ def call_control(
                      _timeout=timeout + 15)
         return text if isinstance(text, str) else ""
 
-    before = read_body() if spec.expect is not None else ""
+    before = read_body() if spec.expect is not None or spec.confirm is not None else ""
 
     started = time.time()
     # The worker must wait at least as long as the call may take, or it gives
@@ -1618,6 +1618,19 @@ def call_control(
     elif value is False and spec.kind != READ:
         result.ok = False
         result.detail = f"{control.label}가 False 를 돌려줬습니다 — 동작하지 않은 것으로 봅니다."
+    elif spec.confirm is not None:
+        # A change of looks: the control's own report is read back per paragraph,
+        # and the text has to be exactly what it was.
+        result.ok, result.detail = spec.confirm(value)
+        result.value = None
+        if not before or read_body() != before:
+            result.ok = False
+            result.detail += (
+                " 앞뒤 본문 글자가 같은지 확인하지 못했습니다. GetTextFile 로 본문을 보고, "
+                "달라졌으면 Run('Undo') 로 되돌리세요."
+            )
+        elif result.ok:
+            result.detail += " 본문 글자는 그대로입니다."
     elif spec.expect is not None:
         # The HAction steps answer 1 whether or not text landed where meant, so
         # the body is read back: every piece must be there and the body must
