@@ -68,7 +68,10 @@ Remove-Item -Force (Join-Path $site 'PyWin32.chm') -ErrorAction SilentlyContinue
 $bundled = Join-Path $pyDir 'python.exe'
 & $bundled -c "import comtypes.client as c; c.GetModule('UIAutomationCore.dll'); import comtypes.gen.UIAutomationClient"
 if ($LASTEXITCODE -ne 0) { throw 'UIA 래퍼 만들기 실패' }
-& $bundled -m compileall -q -j 0 $site | Out-Null
+# 굽는 PC 의 폴더 이름(사용자 이름이 든다)을 넣지 않는다: pip 이 남긴 direct_url.json 을 지우고,
+# .pyc 에는 묶음 안 상대 경로만 적는다(-f: 위에서 이미 생긴 .pyc 도 다시 굽는다).
+Remove-Item -Force (Join-Path $site 'claude_hands-*.dist-info\direct_url.json') -ErrorAction SilentlyContinue
+& $bundled -m compileall -q -f -j 0 -s $out $site | Out-Null
 
 # 4. 점검: 빈 임시 폴더로 옮겨, 이 PC 의 Python 과 환경 변수 없이 띄운다
 & $vpy packaging\smoke.py $out

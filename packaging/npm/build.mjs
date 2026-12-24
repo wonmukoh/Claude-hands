@@ -34,6 +34,7 @@ fs.cpSync(path.join(bundle, "python"), path.join(stage, "python"), { recursive: 
 // mtimes; "unchecked" because nobody edits files in a published package.
 execFileSync(path.join(stage, "python", "python.exe"),
   ["-m", "compileall", "-q", "-f", "-j", "0", "--invalidation-mode", "unchecked-hash",
+    "-s", stage, // keep this PC's folder (and user name) out of the .pyc
     path.join(stage, "python", "Lib", "site-packages")], { stdio: "inherit" });
 
 fs.copyFileSync(path.join(here, "bin", "claude-hands.cjs"), path.join(stage, "bin", "claude-hands.cjs"));
