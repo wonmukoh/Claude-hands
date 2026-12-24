@@ -40,7 +40,7 @@ HTA = ROOT / "examples" / "hwp_target" / "target.hta"
 TITLE = "claude-hands 한글 컨트롤 검증 대상"
 MSHTA32 = r"C:\Windows\SysWOW64\mshta.exe"
 HEADER = ["번호", "내신구분", "소속", "직위", "성명", "비고"]
-ROW = ["1", "관외", "어란진초등학교", "영양교사", "홍길동", "희망 지역 해남"]
+ROW = ["1", "관외", "가나초등학교", "영양교사", "홍길동", "희망 지역 다라"]
 user32 = ctypes.WinDLL("user32")
 
 

@@ -116,7 +116,7 @@ def test_it_says_what_to_do_when_no_hangul_is_running(monkeypatch):
 def test_the_field_list_is_one_string_split_on_a_control_character():
     """Measured: GetFieldList answered '0\\x02성명\\x02학교'."""
 
-    app = FakeHwp(fields={"0": "", "성명": "오원묵", "학교": "어란진초"})
+    app = FakeHwp(fields={"0": "", "성명": "홍길동", "학교": "가나초"})
     assert hwp._field_names(app) == ["0", "성명", "학교"]
 
 
@@ -125,12 +125,12 @@ def test_an_empty_field_list_is_no_fields_not_one_blank_one():
 
 
 def test_each_field_becomes_a_writable_element():
-    app = FakeHwp(fields={"성명": "오원묵"}, text="오원묵")
+    app = FakeHwp(fields={"성명": "홍길동"}, text="홍길동")
     nodes = walk(app)
 
     field = [n for n in nodes if n.name == "성명"][0]
     assert field.role == "edit"
-    assert field.value == "오원묵"
+    assert field.value == "홍길동"
     assert "value" in field.patterns
 
     field._element.pattern("value").SetValue("김철수")
@@ -161,12 +161,12 @@ def test_fields_are_read_only_while_more_than_one_document_is_open():
     two windows this reads and refuses rather than writing somewhere plausible.
     """
 
-    app = FakeHwp(fields={"성명": "오원묵"}, windows=2)
+    app = FakeHwp(fields={"성명": "홍길동"}, windows=2)
     field = [n for n in walk(app, windows=2) if n.name == "성명"][0]
 
     pattern = field._element.pattern("value")
     assert pattern.CurrentIsReadOnly
-    assert pattern.CurrentValue == "오원묵"
+    assert pattern.CurrentValue == "홍길동"
     with pytest.raises(Exception):
         pattern.SetValue("김철수")
     assert app.writes == [], "거절했으면 아무것도 쓰지 않아야 합니다"
@@ -174,7 +174,7 @@ def test_fields_are_read_only_while_more_than_one_document_is_open():
 
 
 def test_one_document_open_means_writing_is_allowed():
-    app = FakeHwp(fields={"성명": "오원묵"}, windows=1)
+    app = FakeHwp(fields={"성명": "홍길동"}, windows=1)
     field = [n for n in walk(app, windows=1) if n.name == "성명"][0]
     field._element.pattern("value").SetValue("김철수")
     assert app.writes == [("성명", "김철수")]
