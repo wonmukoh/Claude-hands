@@ -159,6 +159,10 @@ def main() -> int:
             doctor_cmd = [python, "-m", "claude_hands.cli", "doctor"]
             script_cmd = [python]
         before = files_of(bundle)
+        # Wrappers carry this PC's DLL mtime: here they load, on any other PC they are refused.
+        gen = bundle / "python" / "Lib" / "site-packages" / "comtypes" / "gen"
+        baked = sorted(p.name for p in gen.glob("*.py") if p.name != "__init__.py")
+        check("굽는 PC 의 comtypes 캐시를 싣지 않음", gen.is_dir() and not baked, str(baked[:3]))
 
         started = time.monotonic()
         server = Server(server_cmd, env, home)

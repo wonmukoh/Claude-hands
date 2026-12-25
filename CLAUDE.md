@@ -51,7 +51,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 - 묶음의 Python 은 `._pth` 때문에 격리 모드로 돌아 그 PC 의 다른 Python·PYTHONPATH 를 보지
   않습니다. 그래서 **바깥 Python 에서 `import claude_hands` 는 안 됩니다.** claude_hands 를 쓰는
   스크립트는 묶음의 python.exe 로 돌립니다.
-- 처음 뜰 때 아무것도 쓰지 않습니다(UIA 래퍼·.pyc 를 미리 구움). 쓰기 금지 폴더에 풀어도 됩니다.
+- 처음 뜰 때 아무것도 쓰지 않습니다(.pyc 는 미리 굽고, UIA 래퍼는 메모리에서 만듦. 교훈 47). 쓰기 금지 폴더에 풀어도 됩니다.
 - 굽는 PC 는 인터넷이 필요합니다(임베드 zip 과 휠). 같은 Python 판으로 다시 구우면 `build\` 에 받아 둔 임베드 zip 을 씁니다.
 
 ### npm 꾸러미 `@wmxe/claude-hands` (2026-12-01)
@@ -69,6 +69,7 @@ npm publish dist\wmxe-claude-hands-<판>.tgz                        (게시는 �
   `python …` 이면 묶음 Python(스킬의 스크립트용), 그 밖은 `claude_hands.cli`(`doctor` 등).
 - npm 은 tarball 의 모든 파일 시각을 옛 날짜 하나로 바꿉니다. 시각으로 확인하는 .pyc 는 첫 실행에
   다시 구워져 꾸러미 폴더에 쓰이므로, `build.mjs` 가 `--invalidation-mode unchecked-hash` 로 다시 굽습니다.
+  이 .pyc 는 옆의 .py 를 고쳐도 반영되지 않습니다. 실행 중에 바뀔 수 있는 파일은 싣지 않습니다(교훈 47).
 - `npx` 에 로컬 tgz 를 주면 실행할 때마다 다시 풀어 30초쯤 걸립니다(데스크톱 실측). 깔린 런처로는 1.1초.
   레지스트리에서 받은 꾸러미를 npx 로 띄울 때의 시간은 게시 전이라 못 쟀습니다.
 
@@ -973,6 +974,23 @@ ERROR_ACCESS_DENIED(5). UIA 는 테두리 `window` 하나만 줍니다. 창 좌�
   기안기는 본문을 `ODF` 로 여닫는데(`GB_strFormatString`), 컨트롤이 쓰는 ODF 에는 줄 나눔 단위가 없습니다
   (어절·글자로 각각 저장한 `content.xml` 의 문단 속성이 같음). 열면 기본값인 글자(1)가 됩니다. 시험 창에서도
   같고, HWP 저장도 풀렸으며 HWPML2X 는 남았습니다. 다시 열어 한 번 더 부르면 화면에서는 되살아납니다.
+
+### 47. 굽는 PC 에서만 맞는 캐시를 싣지 않습니다 (2026-12-25, 0.2.11)
+
+`uia` 가 `Typelib different than module` 로 실패하고 `win32` 는 됐습니다. 두 가지가 겹친 것입니다.
+
+- comtypes 는 만든 래퍼(`comtypes\gen`)에 원본 DLL 의 수정 시각을 적고, 그 시각이 다르면 거절합니다.
+  시각은 PC 마다 다르고 윈도우 업데이트로도 바뀝니다. 거절하면 .py 를 새로 만들어 다시 읽습니다.
+- 우리 꾸러미의 .pyc 는 `unchecked-hash` 라, Python 이 새 .py 를 보지 않고 옛 .pyc 를 또 읽습니다. 그래서
+  스스로 낫지 않습니다. 0.2.6 사본에서 `gen` 의 .pyc 만 지우면 바로 됐습니다.
+
+0.2.6 은 2026-12-09 윈도우 업데이트 뒤에, 노트북에서 구운 0.2.10 은 데스크톱에서 처음부터 실패했습니다.
+`stdole` 도 같아서 `office` 엔진까지 막혔고, 그쪽은 「실행 중인 인스턴스를 찾지 못했습니다」로 보였습니다.
+**굽는 PC 에서는 시각이 맞으므로 smoke 가 모두 통과했습니다.**
+
+- UIA 래퍼는 `comtypes.client.gen_dir = None` 으로 메모리에서 만듭니다(0.12초, 캐시는 0.03초). 폴더에 쓰지
+  않으므로 서버 여럿이 한 폴더를 함께 써도 부딪히지 않습니다.
+- 묶음의 `comtypes\gen` 에는 `__init__.py` 만 둡니다. smoke 가 확인합니다. 어느 PC 에서나 같은 길을 탑니다.
 
 ## 지금까지 검증된 것
 

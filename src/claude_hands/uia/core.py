@@ -392,6 +392,25 @@ def _create_by_clsid(module: Any, failures: list[str]) -> Any:  # pragma: no cov
         return None
 
 
+def _typelib_module(client: Any, source: Any) -> Any:
+    """comtypes' wrapper for ``source``, generated in memory when none fits.
+
+    comtypes keeps generated wrappers in its package folder, stamped with the
+    mtime of the DLL they were made from, and refuses one whose DLL differs. The
+    folder may be read-only, is shared by every running server, and in our npm
+    package holds .pyc that Python never re-checks, so a rewritten .py is not
+    read (CLAUDE.md 47). ``gen_dir = None`` is comtypes' own switch for keeping
+    generated modules off the disk; making this one takes about 0.1 s.
+    """
+
+    kept = client.gen_dir
+    client.gen_dir = None
+    try:
+        return client.GetModule(source)
+    finally:
+        client.gen_dir = kept
+
+
 def _load() -> tuple[Any, Any]:  # pragma: no cover - Windows only
     """Import the generated UIAutomationCore wrapper and create IUIAutomation."""
 
@@ -423,7 +442,7 @@ def _load() -> tuple[Any, Any]:  # pragma: no cover - Windows only
         ("typelib GUID", ("{944DE083-8FB8-45CF-BCB7-C477ACB2F897}", 1, 0)),
     ):
         try:
-            module = comtypes.client.GetModule(source)
+            module = _typelib_module(comtypes.client, source)
             break
         except Exception as exc:  # noqa: BLE001 - any COM/codegen failure
             failures.append(f"{label}: {_describe_exception(exc)}")
@@ -431,8 +450,7 @@ def _load() -> tuple[Any, Any]:  # pragma: no cover - Windows only
         raise UiaUnavailableError(
             "UIAutomationCore 타입 라이브러리를 불러오지 못했습니다.\n  "
             + "\n  ".join(failures)
-            + "\ncomtypes 캐시 디렉터리에 쓰기 권한이 있는지 확인하세요. "
-            "Wine 처럼 UIA 클라이언트 타입 라이브러리가 없는 환경이라면 "
+            + "\nWine 처럼 UIA 클라이언트 타입 라이브러리가 없는 환경이라면 "
             "engine='win32' 로 창 메시지 기반 폴백 엔진을 쓰세요."
         )
     if not hasattr(module, "IUIAutomationElement"):

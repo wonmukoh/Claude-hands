@@ -63,11 +63,14 @@ if ($LASTEXITCODE -ne 0) { throw '의존 꾸러미 받기 실패' }
 Remove-Item -Recurse -Force (Join-Path $site 'bin') -ErrorAction SilentlyContinue   # --target 이 만든 pip 식 실행기 (쓰지 않음)
 Remove-Item -Force (Join-Path $site 'PyWin32.chm') -ErrorAction SilentlyContinue      # 도움말 파일 2.5MB
 
-# 3. UIA 래퍼를 미리 만들고 .pyc 를 미리 굽는다. 받는 PC 의 설치 폴더에 쓸 권한이 없어도
-#    처음 뜰 때 아무것도 쓰지 않아도 되게.
+# 3. .pyc 를 미리 굽는다. 받는 PC 의 설치 폴더에 쓸 권한이 없어도 처음 뜰 때 아무것도 쓰지 않아도 되게.
+#    comtypes 의 UIA 래퍼는 싣지 않는다: 굽는 PC 의 DLL 시각이 적혀 다른 PC 에서는 거절된다
+#    (CLAUDE.md 교훈 47). 도구가 뜰 때 메모리에서 만든다. gen 폴더는 comtypes 가 만들지 않게 빈 채로 둔다.
 $bundled = Join-Path $pyDir 'python.exe'
-& $bundled -c "import comtypes.client as c; c.GetModule('UIAutomationCore.dll'); import comtypes.gen.UIAutomationClient"
-if ($LASTEXITCODE -ne 0) { throw 'UIA 래퍼 만들기 실패' }
+$gen = Join-Path $site 'comtypes\gen'
+if (Test-Path $gen) { Remove-Item -Recurse -Force $gen }
+New-Item -ItemType Directory -Force -Path $gen | Out-Null
+'# comtypes.gen package, directory for generated files.' | Set-Content -Encoding ascii (Join-Path $gen '__init__.py')
 # 굽는 PC 의 폴더 이름(사용자 이름이 든다)을 넣지 않는다: pip 이 남긴 direct_url.json 을 지우고,
 # .pyc 에는 묶음 안 상대 경로만 적는다(-f: 위에서 이미 생긴 .pyc 도 다시 굽는다).
 Remove-Item -Force (Join-Path $site 'claude_hands-*.dist-info\direct_url.json') -ErrorAction SilentlyContinue
