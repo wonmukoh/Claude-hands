@@ -19,11 +19,22 @@ STDOLE = "_00020430_0000_0000_C000_000000000046_0_2_0"
 STALE = 'raise ImportError("Typelib different than module")\n'
 
 LOAD = """
-import sys
+import os, sys
+days, real = float(sys.argv[3]), os.stat
+class Moved:
+    def __init__(self, st): self._st = st
+    def __getattr__(self, name): return getattr(self._st, name)
+    @property
+    def st_mtime(self): return self._st.st_mtime + days * 86400
+def stat(path, *args, **kwargs):
+    st = real(path, *args, **kwargs)
+    return Moved(st) if str(path).lower().endswith(("uiautomationcore.dll", ".tlb")) else st
+if days:
+    os.stat = stat   # what this process sees; the DLL itself is not touched
 from claude_hands.uia import core
 core.prefer_mta()
 import comtypes.gen
-comtypes.gen.__path__.insert(0, sys.argv[1])
+comtypes.gen.__path__[:] = [sys.argv[1]]   # not the wrappers this Python already has
 import comtypes.client
 if sys.argv[2] == "stock":
     core._typelib_module = lambda client, source: client.GetModule(source)
@@ -35,6 +46,27 @@ except core.UiaUnavailableError as exc:
 else:
     print("loaded", bool(automation.GetRootElement()), comtypes.client.gen_dir == sys.argv[1])
 """
+
+
+def start(folder, how, days=0):
+    return subprocess.Popen([sys.executable, "-c", LOAD, str(folder), how, str(days)],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def said(proc):
+    out, err = proc.communicate(timeout=60)
+    return out.strip() or err
+
+
+def freeze(folder):
+    """The .pyc as in the npm package: Python never checks them against the .py."""
+
+    for source in folder.glob("*.py"):
+        py_compile.compile(str(source), invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
+
+
+def files(folder):
+    return {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
 
 
 def test_the_wrapper_is_never_written_and_the_setting_is_put_back():
@@ -58,17 +90,38 @@ def test_the_setting_is_put_back_after_a_failure():
     assert client.gen_dir == "cache"
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="needs UIAutomationCore.dll")
-@pytest.mark.parametrize("how, said", [("stock", "refused True"), ("ours", "loaded True True")])
-def test_a_cache_baked_on_another_pc_does_not_stop_uia(tmp_path, how, said):
-    """As in the npm package: stale wrappers whose .pyc Python does not re-check."""
+windows = pytest.mark.skipif(sys.platform != "win32", reason="needs UIAutomationCore.dll")
 
+
+@windows
+@pytest.mark.parametrize("how, expected", [("stock", "refused True"), ("ours", "loaded True True")])
+def test_a_cache_baked_on_another_pc_does_not_stop_uia(tmp_path, how, expected):
     for name in (UIA, STDOLE):
-        source = tmp_path / f"{name}.py"
-        source.write_text(STALE, encoding="utf-8")
-        py_compile.compile(str(source), invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
-    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
-    ran = subprocess.run([sys.executable, "-c", LOAD, str(tmp_path), how], capture_output=True, text=True, timeout=60)
-    assert ran.stdout.strip() == said, ran.stderr
+        (tmp_path / f"{name}.py").write_text(STALE, encoding="utf-8")
+    freeze(tmp_path)
+    before = files(tmp_path)
+    assert said(start(tmp_path, how)) == expected
     if how == "ours":
-        assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
+        assert files(tmp_path) == before
+
+
+@windows
+def test_a_windows_update_after_first_use_does_not_stop_uia(tmp_path):
+    """0.2.9: right on the PC that baked it, until the DLL there is replaced."""
+
+    assert said(start(tmp_path, "stock")) == "loaded True True"   # makes a real cache for this DLL
+    assert (tmp_path / f"{UIA}.py").exists()
+    freeze(tmp_path)
+    assert said(start(tmp_path, "stock")) == "loaded True True"
+    before = files(tmp_path)
+    assert said(start(tmp_path, "ours", days=30)) == "loaded True True"
+    assert said(start(tmp_path, "ours", days=60)) == "loaded True True"
+    assert files(tmp_path) == before
+    assert said(start(tmp_path, "stock", days=30)) == "refused True"
+
+
+@windows
+def test_servers_starting_together_from_one_folder_all_get_uia(tmp_path):
+    procs = [start(tmp_path, "ours", days=i) for i in range(6)]
+    assert [said(p) for p in procs] == ["loaded True True"] * 6
+    assert files(tmp_path) == {}

@@ -35,7 +35,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 → dist\claude-hands\python\python.exe            python.org 임베드용 (PSF 서명)
   dist\claude-hands\python\Lib\site-packages\   이 저장소 + 의존 꾸러미 휠 (그 Python 판에 맞춘 것)
   dist\claude-hands-<판>.zip
-→ packaging\smoke.py 가 빈 임시 폴더에서 PATH·PYTHON* 없이 띄워 점검 (13가지, 판 번호 포함)
+→ packaging\smoke.py 가 빈 임시 폴더에서 PATH·PYTHON* 없이 띄워 점검 (18가지: 판 번호, DLL 시각이 다른 PC 흉내, 서버 6개 동시, 쓰기 금지 폴더 포함)
 ```
 
 받는 PC 에서:
@@ -991,6 +991,8 @@ ERROR_ACCESS_DENIED(5). UIA 는 테두리 `window` 하나만 줍니다. 창 좌�
 - UIA 래퍼는 `comtypes.client.gen_dir = None` 으로 메모리에서 만듭니다(0.12초, 캐시는 0.03초). 폴더에 쓰지
   않으므로 서버 여럿이 한 폴더를 함께 써도 부딪히지 않습니다.
 - 묶음의 `comtypes\gen` 에는 `__init__.py` 만 둡니다. smoke 가 확인합니다. 어느 PC 에서나 같은 길을 탑니다.
+- smoke 는 굽는 PC 에서 돌므로, 서버가 읽는 DLL 시각을 옮겨 다른 PC 를 흉내 냅니다(진짜 DLL 은 그대로). 두 번 다른
+  값으로 연결하고, 서버 6개를 한 폴더에서 동시에 처음 연결하고, 폴더 쓰기를 막은 채로도 연결합니다.
 
 ## 지금까지 검증된 것
 

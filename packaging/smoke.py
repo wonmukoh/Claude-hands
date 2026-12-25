@@ -20,6 +20,12 @@ target, and the target must report the selection. Finally ``doctor`` and
 a plain script importing claude_hands (as the 기안 skill's fill_draft.py does)
 are run with the same bundled python.exe. Nothing may be written to APPDATA or
 into the bundle: on a teacher's PC the folder may not be writable.
+
+The PC that bakes is also the PC that runs this, which is how 0.2.10 passed here
+and had no UI Automation anywhere else. So the UIA attach is repeated as another
+PC would see it: UIAutomationCore.dll reported with a different mtime, twice in a
+row with different ones (a Windows update after first use), then several servers
+at once from the one folder, then with the folder refusing every write.
 """
 
 from __future__ import annotations
@@ -32,8 +38,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,6 +51,25 @@ TOOLS = {
     "call_control_method", "menu_select", "wait_for_element", "control_window",
 }
 user32 = ctypes.windll.user32
+SERVERS = 6   # one per open Claude session, all from the one installed folder
+
+# Runs the server with the type libraries' mtime moved by argv[1] days. Only what
+# this process reads is changed; the DLL itself is not touched.
+OTHER_PC = """
+import os, runpy, sys
+real, days = os.stat, float(sys.argv.pop(1))
+class Moved:
+    def __init__(self, st): self._st = st
+    def __getattr__(self, name): return getattr(self._st, name)
+    @property
+    def st_mtime(self): return self._st.st_mtime + days * 86400
+def stat(path, *args, **kwargs):
+    st = real(path, *args, **kwargs)
+    name = str(path).lower()
+    return Moved(st) if name.endswith(("uiautomationcore.dll", ".tlb")) else st
+os.stat = stat
+runpy.run_module("claude_hands.server", run_name="__main__")
+"""
 with open(ROOT / "pyproject.toml", "rb") as _f:
     VERSION = tomllib.load(_f)["project"]["version"]
 
@@ -106,6 +133,53 @@ class Server:
         except subprocess.TimeoutExpired:
             self.proc.kill()
         self.errors.close()
+
+
+def uia_attach(command: list, env: dict, folder: Path, hwnd: int, ready=None) -> str:
+    """Start a server, attach with UI Automation, read one item. '' when it all worked."""
+
+    folder.mkdir()
+    server = Server(command, env, folder)
+    try:
+        server.send("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                   "clientInfo": {"name": "smoke", "version": "1"}})
+        server.send("notifications/initialized", notify=True)
+        if ready is not None:
+            ready.wait(60)   # every server up, so that the first attaches fall together
+        attached = server.call("attach_window", hwnd=hwnd, engine="uia")
+        if "uia" not in attached.lower():
+            return attached[:200]
+        found = server.call("find_elements", query="배", role="listitem")
+        return "" if re.search(r"\be\d+\b", found) else "요소 없음: " + found[:200]
+    except Exception as exc:  # noqa: BLE001 - reported as a failed check
+        return " ".join(str(exc).split())[:300]
+    finally:
+        server.close()
+
+
+class Locked:
+    """The folder refuses new and changed files while this is open (a deny entry, then taken off)."""
+
+    EVERYONE = "*S-1-1-0"
+
+    def __init__(self, folder: Path):
+        self.folder = folder
+
+    def __enter__(self):
+        subprocess.run(["icacls", str(self.folder), "/deny", self.EVERYONE + ":(OI)(CI)(WD,AD,WEA,WA)", "/Q"],
+                       check=True, capture_output=True)
+        return self
+
+    def refuses(self, inside: Path) -> bool:
+        try:
+            (inside / "probe.txt").write_text("x")
+        except PermissionError:
+            return True
+        return False
+
+    def __exit__(self, *exc):
+        subprocess.run(["icacls", str(self.folder), "/remove:d", self.EVERYONE, "/Q"],
+                       check=True, capture_output=True)
 
 
 def npx_command(home: Path, env: dict, tgz: Path) -> list:
@@ -193,12 +267,37 @@ def main() -> int:
                 done = server.call("click_element", ref=ref.group(1)) if ref else ""
                 time.sleep(0.6)
                 check("목록 고르기", "LB_SETCURSEL" in done, done.splitlines()[0][:80] if done else "")
-                check("대상이 알림 받음", "WM_COMMAND id=101 code=1" in log.read_text(encoding="utf-8"))
+                check("대상이 알림 받음", log.exists() and "WM_COMMAND id=101 code=1" in log.read_text(encoding="utf-8"))
                 fg1 = user32.GetForegroundWindow()
                 pid = ctypes.c_ulong()
                 user32.GetWindowThreadProcessId(fg1, ctypes.byref(pid))
                 check("전경을 대상에 넘기지 않음", pid.value != target.pid,
                       "(전경 그대로)" if fg1 == fg0 else "(사람이 다른 창으로 옮김)")
+
+                other = home / "other_pc.py"
+                other.write_text(OTHER_PC, encoding="utf-8")
+                python = str(bundle / "python" / "python.exe")
+                why = uia_attach([python, str(other), "-200"], env, home / "pc-a", hwnd)
+                check("DLL 시각이 다른 PC 에서 UIA 연결", not why, why)
+                why = uia_attach([python, str(other), "30"], env, home / "pc-b", hwnd)
+                check("쓴 뒤 DLL 시각이 바뀌어도 UIA 연결", not why, why)
+
+                # The installed launcher itself: npx would unpack the tgz once per server.
+                installed = ([shutil.which("node"), str(bundle / "bin" / "claude-hands.cjs")]
+                             if npm_mode else server_cmd)
+                ready = threading.Barrier(SERVERS)
+                with ThreadPoolExecutor(SERVERS) as pool:
+                    whys = list(pool.map(lambda i: uia_attach(
+                        [python, str(other), "60"] if i % 2 else installed, env, home / f"many-{i}", hwnd, ready),
+                        range(SERVERS)))
+                bad = [w for w in whys if w]
+                check(f"서버 {SERVERS}개가 동시에 처음 UIA 연결", not bad, f"{SERVERS - len(bad)}개 됨 " + "".join(bad[:1]))
+
+                with Locked(bundle) as locked:
+                    refused = locked.refuses(gen)
+                    why = uia_attach([python, str(other), "90"], env, home / "locked", hwnd)
+                check("쓸 수 없는 폴더에서 UIA 연결", refused and not why,
+                      why or ("" if refused else "폴더가 잠기지 않아 재지 못함"))
             finally:
                 user32.PostMessageW(hwnd, 0x0010, 0, 0)
                 target.wait(5)
